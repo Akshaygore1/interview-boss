@@ -13,7 +13,7 @@ export type Step<S> = {
   tone?: Tone;
 };
 
-export const SPEEDS = [0.5, 1, 2] as const;
+export const SPEEDS = [0.25, 0.5, 1, 1.5, 2] as const;
 export type Speed = (typeof SPEEDS)[number];
 
 const DEFAULT_DURATION = 900;
@@ -88,6 +88,15 @@ export function useSimulation<S>(steps: Step<S>[]) {
     setIndex((i) => Math.min(i + 1, last));
   }, [last]);
 
+  const seek = useCallback(
+    (position: number) => {
+      setPlaying(false);
+      setInstant(true);
+      setIndex(Math.max(0, Math.min(last, position)));
+    },
+    [last],
+  );
+
   const reset = useCallback(() => {
     setPlaying(false);
     setInstant(true);
@@ -120,6 +129,7 @@ export function useSimulation<S>(steps: Step<S>[]) {
     setSpeed,
     play,
     pause,
+    seek,
     next,
     reset,
     move,

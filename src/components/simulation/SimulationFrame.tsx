@@ -1,11 +1,31 @@
 import { useEffect, useRef } from "react";
 import { Icon } from "@/components/Icon";
 import { Wide } from "@/components/shell/Wide";
-import { OptionGroup } from "./controls";
+import {
+  ChevronLeft,
+  ChevronRight,
+  StepBack,
+  StepForward,
+  RotateCcw,
+  Pause,
+  Play,
+} from "lucide-react";
+import { ZoomStage, type Inspect } from "./ZoomStage";
 import styles from "./simulation.module.css";
 import { SPEEDS, type SimulationApi } from "./useSimulation";
 
+export type Focus = {
+  heading: string;
+  cells: [string, string][];
+  parallel?: boolean;
+};
+
 type Props = {
+  inspect?: Inspect;
+  focus?: Focus;
+  chapter?: string;
+  meter?: string;
+  summary?: React.ReactNode;
   sim: SimulationApi;
   /** What the learner is about to watch, e.g. "Follow one request across the internet". */
   title: string;
@@ -15,6 +35,7 @@ type Props = {
   options?: React.ReactNode;
   /** The data behind the stage, usually a StoryPanel. Shown under the stage. */
   panel?: React.ReactNode;
+  detailsLabel?: string;
   /** The stage: usually one Stage with primitives inside. */
   children: React.ReactNode;
 };
@@ -29,10 +50,23 @@ export function SimulationFrame({
   title,
   breakIt,
   options,
+  inspect,
+  focus,
+  chapter,
+  meter,
+  summary,
   panel,
+  detailsLabel = "Step details",
   children,
 }: Props) {
   const { step, isPlaying, pause } = sim;
+  const playLabel = isPlaying
+    ? "Pause"
+    : sim.atEnd
+      ? "Replay"
+      : sim.atStart
+        ? "Play"
+        : "Resume";
   const tone = step.tone ?? "neutral";
   const frameRef = useRef<HTMLElement>(null);
 
@@ -47,9 +81,14 @@ export function SimulationFrame({
     return () => observer.disconnect();
   }, [isPlaying, pause]);
 
+  const Container = focus ? "div" : Wide;
   return (
-    <Wide>
-      <figure className={styles.frame} ref={frameRef}>
+    <Container>
+      <figure
+        className={styles.frame}
+        ref={frameRef}
+        data-guided={focus ? "" : undefined}
+      >
         <figcaption className={styles.title}>
           <span className={styles.badge}>Simulation</span>
           {title}
@@ -70,13 +109,34 @@ export function SimulationFrame({
           </div>
         )}
 
-        <div className={styles.stage}>{children}</div>
+        {inspect ? (
+          <ZoomStage inspect={inspect} pause={pause}>
+            {children}
+          </ZoomStage>
+        ) : (
+          <div className={styles.stage}>{children}</div>
+        )}
 
-        {panel}
+        {focus ? (
+          <section className={styles.focus} data-tone={tone}>
+            <h4>{focus.heading}</h4>
+            <dl data-parallel={focus.parallel || undefined}>
+              {focus.cells.map(([label, value]) => (
+                <div key={label}>
+                  <dt>{label}</dt>
+                  <dd>{value}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+        ) : (
+          panel
+        )}
 
         <div className={styles.caption} data-tone={tone}>
           <p className={styles.stepCount}>
-            {sim.atStart ? "Ready" : `Step ${sim.index} of ${sim.total - 1}`}
+            {sim.atStart ? "Ready" : (chapter ?? `Step ${sim.index}`)}
+            {meter && <span className={styles.meter}>{meter}</span>}
           </p>
           <div className={styles.captionStack}>
             <p className={styles.captionText} aria-live="polite">
@@ -97,57 +157,102 @@ export function SimulationFrame({
           </div>
         </div>
 
-        <div className={styles.controls}>
-          <div className={styles.playback}>
-            {sim.isPlaying ? (
-              <button
-                type="button"
-                className={styles.primary}
-                onClick={sim.pause}
-              >
-                <Icon name="pause" size={14} />
-                Pause
-              </button>
-            ) : (
-              <button
-                type="button"
-                className={styles.primary}
-                onClick={sim.play}
-              >
-                <Icon name="play" size={14} />
-                {sim.atEnd ? "Replay" : sim.atStart ? "Play" : "Resume"}
-              </button>
-            )}
+        <div className={styles.transport}>
+          <div className={styles.buttons}>
             <button
               type="button"
-              className={styles.button}
-              onClick={sim.next}
-              disabled={sim.atEnd}
+              aria-label="First step"
+              title="First step"
+              disabled={sim.atStart}
+              onClick={sim.reset}
             >
-              <Icon name="step" size={14} />
-              Step
+              <StepBack />
             </button>
             <button
               type="button"
-              className={styles.button}
-              onClick={sim.reset}
+              aria-label="Previous"
+              title="Previous"
               disabled={sim.atStart}
+              onClick={() => sim.seek(sim.index - 1)}
             >
-              <Icon name="reset" size={14} />
-              Reset
+              <ChevronLeft />
+            </button>
+            <button
+              type="button"
+              className={styles.toggle}
+              aria-label={playLabel}
+              title={playLabel}
+              onClick={isPlaying ? sim.pause : sim.play}
+            >
+              {isPlaying ? <Pause /> : <Play />}
+            </button>
+            <button
+              type="button"
+              aria-label="Step"
+              title="Next step"
+              disabled={sim.atEnd}
+              onClick={sim.next}
+            >
+              <ChevronRight />
+            </button>
+            <button
+              type="button"
+              aria-label="Last step"
+              title="Last step"
+              disabled={sim.atEnd}
+              onClick={() => sim.seek(sim.total - 1)}
+            >
+              <StepForward />
+            </button>
+            <button
+              type="button"
+              aria-label="Reset"
+              title="Reset"
+              disabled={sim.atStart}
+              onClick={sim.reset}
+            >
+              <RotateCcw />
             </button>
           </div>
-          <OptionGroup
-            label="Speed"
-            value={sim.speed}
-            options={SPEEDS.map((speed) => ({
-              value: speed,
-              label: `${speed}×`,
-            }))}
-            onChange={sim.setSpeed}
-          />
+          <div role="group" aria-label="Speed" className={styles.speeds}>
+            {SPEEDS.map((speed) => (
+              <button
+                key={speed}
+                type="button"
+                aria-pressed={speed === sim.speed}
+                onClick={() => sim.setSpeed(speed)}
+              >
+                {speed}×
+              </button>
+            ))}
+          </div>
+          <div className={styles.timeline}>
+            <div className={styles.segmentsBar}>
+              {sim.steps.slice(1).map((_, i) => (
+                <button
+                  key={i}
+                  type="button"
+                  aria-label={`Go to step ${i + 1}`}
+                  title={`Step ${i + 1}`}
+                  aria-current={sim.index === i + 1 ? "step" : undefined}
+                  data-filled={i < sim.index}
+                  onClick={() => sim.seek(i + 1)}
+                />
+              ))}
+            </div>
+            <span>
+              Step {sim.index} / {sim.total - 1}
+            </span>
+          </div>
         </div>
+        {summary && <div className={styles.summary}>{summary}</div>}
+        {focus && panel && (
+          <details className={styles.details}>
+            <summary>{detailsLabel}</summary>
+            {panel}
+          </details>
+        )}
       </figure>
-    </Wide>
+    </Container>
   );
 }

@@ -130,8 +130,10 @@ export function useStageCamera(
   width: number,
   height: number,
   reduceMotion: boolean,
+  trackingRate = 3.5,
 ) {
   const svgRef = React.useRef<SVGSVGElement>(null);
+  const manual = React.useRef(false);
   const target = React.useRef({ x: 0, y: 0, w: width, h: height });
   const view = React.useRef({ x: 0, y: 0, w: width, h: height });
   const raf = React.useRef(0);
@@ -164,7 +166,7 @@ export function useStageCamera(
         return;
       }
       target.current = next;
-      if (raf.current) return;
+      if (manual.current || raf.current) return;
 
       let last = performance.now();
       const tick = (now: number) => {
@@ -177,7 +179,7 @@ export function useStageCamera(
         last = now;
         const t = target.current;
         const v = view.current;
-        const k = reduce.current ? 1 : 1 - Math.exp(-dt * 3.5);
+        const k = reduce.current ? 1 : 1 - Math.exp(-dt * trackingRate);
         v.x += (t.x - v.x) * k;
         v.y += (t.y - v.y) * k;
         v.w += (t.w - v.w) * k;
@@ -196,10 +198,33 @@ export function useStageCamera(
       };
       raf.current = requestAnimationFrame(tick);
     },
-    [width, height],
+    [width, height, trackingRate],
   );
 
-  return { svgRef, look };
+  function inspect(zoom?: number, dx = 0, dy = 0) {
+    if (zoom === undefined) return width / view.current.w;
+    const svg = svgRef.current;
+    if (!svg) return 1;
+    cancelAnimationFrame(raf.current);
+    raf.current = 0;
+    manual.current = zoom > 0;
+    const v = view.current;
+    if (zoom === 0) {
+      Object.assign(v, target.current);
+    } else {
+      const w = width / zoom;
+      const h = height / zoom;
+      const scale = Math.max(v.w / svg.clientWidth, v.h / svg.clientHeight);
+      v.x = Math.max(0, Math.min(width - w, v.x + (v.w - w) / 2 - dx * scale));
+      v.y = Math.max(0, Math.min(height - h, v.y + (v.h - h) / 2 - dy * scale));
+      v.w = w;
+      v.h = h;
+    }
+    svg.setAttribute("viewBox", `${v.x} ${v.y} ${v.w} ${v.h}`);
+    return width / v.w;
+  }
+
+  return { svgRef, look, inspect };
 }
 
 export function IsoSimulationStage({

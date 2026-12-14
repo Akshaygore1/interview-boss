@@ -12,7 +12,7 @@ import {
   useStageCamera,
   useStepAnimation,
 } from "@/components/simulation/IsoSimulationStage";
-import { SimulationFrame } from "@/components/simulation/SimulationFrame";
+import { SimulationFrame, type Focus } from "@/components/simulation/SimulationFrame";
 import {
   StoryPanel,
   type StoryCard,
@@ -299,7 +299,7 @@ function buildSteps(visit: Visit, broken: Broken): Step<State>[] {
     steps.push({
       caption: dnsDown
         ? "The resolver is down, but the browser saved example.com's address on the last visit. It skips DNS, so the outage does not matter yet."
-        : "The browser saved example.com's address on the last visit, so it skips DNS. The resolver saved it too, for everyone it serves, until the TTL runs out.",
+        : "The browser uses the address it saved a minute ago. It can skip DNS until that entry expires.",
       state: known,
       duration: 600,
       tone: "success",
@@ -332,7 +332,7 @@ function buildSteps(visit: Visit, broken: Broken): Step<State>[] {
     steps.push({
       caption: dnsDown
         ? "The laptop asks your provider's DNS resolver for example.com's IP address. But the resolver is down, so nothing answers."
-        : `The laptop asks your provider's DNS resolver for example.com's IP address. Your home router sends it as ${HOME_IP}, your public address, and passes replies back to ${LAPTOP_IP}.`,
+        : `The browser asks a DNS resolver for the address of example.com. Your home router forwards the question.`,
       state: asking,
       duration: 1800,
       tone: dnsDown ? "failure" : "active",
@@ -615,6 +615,11 @@ function buildSteps(visit: Visit, broken: Broken): Step<State>[] {
 
   const arrival = cut ? [1, 2, 3] : [2, 1, 3];
   const landedAt = travelled.pieces.map((p) => p.path[p.path.length - 1]);
+  // Keep the other pieces on their routes while one reaches the laptop.
+  const waitingPaths = travelled.pieces.map((piece, i) => {
+    const stop = piece.path.length - 2 - arrival.indexOf(i + 1);
+    return { approach: piece.path.slice(0, stop + 1), finish: piece.path.slice(stop) };
+  });
   const landed: State = {
     ...travelled,
     camera: LAPTOP_CAM,
@@ -640,9 +645,15 @@ function buildSteps(visit: Visit, broken: Broken): Step<State>[] {
         : [from, lift(from, LIFTS[i]), lift(slot, LIFTS[i]), slot];
     return { path, visible: true, tone: "success" as Tone };
   });
-  const loaded: State = {
+  const assembled: State = {
     ...landed,
     pieces: [sorted[0], sorted[1], sorted[2]],
+    story: story(4, toIsp.story.cards[0], NOTHING_IN_FLIGHT, arrived([1, 2, 3], true)),
+    laptopNote: { text: "In order", tone: "success" },
+  };
+  const loaded: State = {
+    ...assembled,
+    pieces: assembled.pieces.map((piece) => hidden(piece.path[piece.path.length - 1])) as State["pieces"],
     laptopTone: "success",
     laptopNote: { text: "Page loaded", tone: "success" },
     story: story(
@@ -669,7 +680,7 @@ function buildSteps(visit: Visit, broken: Broken): Step<State>[] {
     {
       caption: cut
         ? "Routers tell each other about broken links, so this router's table already marks the top path as down. It picks the bottom router."
-        : "Your provider's router looks up the IP in its routing table and picks the next hop: the top router. Each router on the way does the same.",
+        : "Your provider's router checks the destination address and chooses the upper route. Each router chooses the next stop.",
       state: routed,
       duration: 2400,
       tone: "active",
@@ -681,7 +692,7 @@ function buildSteps(visit: Visit, broken: Broken): Step<State>[] {
     },
     {
       caption:
-        "A packet holds about 1,500 bytes, so the server cuts the page into 3 numbered packets. Each one is addressed to your home's public IP.",
+        "The server sends the HTML in three packets. The numbers show where each piece belongs.",
       state: split,
       duration: 500,
       tone: "active",
@@ -690,24 +701,49 @@ function buildSteps(visit: Visit, broken: Broken): Step<State>[] {
       caption: cut
         ? "Every packet takes the bottom route around the broken cable. The trip is a little longer, but nothing is lost."
         : "Each packet travels on its own, so packets from the same page can take different routes and arrive out of order.",
-      state: travelled,
+      state: {
+        ...travelled,
+        pieces: travelled.pieces.map((piece, i) => ({
+          ...piece,
+          path: waitingPaths[i].approach,
+        })) as State["pieces"],
+      },
       duration: 3600,
       tone: "active",
     },
+    ...arrival.map((number, i): Step<State> => ({
+      caption: i === 0 && number === 2
+        ? "Packet 2 arrives first. The laptop must wait for the start of the page."
+        : i === 2
+          ? "All three pieces have arrived. Compare their arrival order with their numbers."
+          : `Packet ${number} arrives. The laptop now has ${i + 1} of the three pieces.`,
+      state: {
+        ...landed,
+        pieces: landed.pieces.map((piece, n) => {
+          const position = arrival.indexOf(n + 1);
+          const { finish } = waitingPaths[n];
+          if (position < i) return piece;
+          return { ...piece, path: position === i ? finish : [finish[0]] };
+        }) as State["pieces"],
+        story: story(4, toIsp.story.cards[0], NOTHING_IN_FLIGHT, arrived(arrival.slice(0, i + 1))),
+      },
+      duration: 700,
+      tone: "active",
+    })),
     {
       caption: cut
-        ? "All three packets arrive at the laptop, in order 1, 2, 3."
-        : "The packets arrive in the order 2, 1, 3. The network does not promise order.",
-      state: landed,
-      duration: 300,
+        ? "All three pieces took the working route. The laptop checks their order."
+        : "The laptop moves the first piece ahead of the second. TCP uses byte positions to restore the original order.",
+      state: assembled,
+      duration: cut ? 500 : 900,
       tone: "active",
     },
     {
       caption: cut
-        ? "The laptop checks the numbers, finds every packet, and the browser draws the page. The internet routed around the damage."
-        : "The laptop puts the packets back in order using their numbers, and the browser draws the page. All of this took a fraction of a second.",
+        ? "The browser displays the same page. The alternate route carried every piece around the broken cable."
+        : "The browser reads the ordered HTML and displays the page.",
       state: loaded,
-      duration: cut ? 500 : 900,
+      duration: 400,
       tone: "success",
     },
   );
@@ -772,6 +808,120 @@ function placeInSpan(packet: Packet, raw: number): Point3 | null {
   return samplePath3(packet.path, easeInOut(local));
 }
 
+function visitFocus(
+  state: State,
+  again: boolean,
+  cut: boolean,
+  down: boolean,
+): Focus {
+  const { chapter, cards } = state.story;
+  const name = "example.com";
+  if (chapter < 1)
+    return {
+      heading: again
+        ? "Can the browser reuse an address?"
+        : "Where should the browser send its request?",
+      cells: [
+        ["Browser", name],
+        ["Address", again ? IP : "Unknown"],
+        ["Website", "Not contacted"],
+      ],
+    };
+  if (chapter === 1) {
+    if (state.knowsAddress)
+      return {
+        heading: again
+          ? "First visit asked DNS · This visit skips it"
+          : "The browser saves the answer",
+        cells: [
+          ["Name", name],
+          [again ? "Saved address" : "DNS answer", IP],
+          ["Browser", "Ready to connect"],
+        ],
+      };
+    if (down)
+      return {
+        heading: "DNS failed · No request sent",
+        cells: [
+          ["Browser", name],
+          ["DNS resolver", "No answer"],
+          ["Website", "Not contacted"],
+        ],
+      };
+    const next = {
+      root: ["Root server", "Ask .com"],
+      tld: [".com server", "Ask the site’s DNS"],
+      auth: ["Site DNS", IP],
+    };
+    const [server, reply] = state.asking
+      ? next[state.asking]
+      : ["DNS resolver", "Looking up name"];
+    return {
+      heading: "Find the address of example.com",
+      cells: [
+        [state.asking ? "Resolver" : "Browser", name],
+        ["Ask", server],
+        ["Reply", reply],
+      ],
+    };
+  }
+  if (chapter === 2)
+    return {
+      heading:
+        state.ispNote && cut
+          ? "Cable cut · The lower route still works"
+          : "Request the home page",
+      cells: [
+        ["Browser", "GET /"],
+        [
+          "Next stop",
+          state.ispNote ? (cut ? "Lower router" : "Upper router") : "Provider",
+        ],
+        ["Destination", IP],
+      ],
+    };
+  if (chapter === 3)
+    return {
+      heading: state.activeLinks.length
+        ? "Send the pieces home"
+        : "Prepare the reply",
+      cells: [
+        ["Server", name],
+        ["Page", "4.2 KB HTML"],
+        [
+          "Response",
+          !state.pieces[0].visible
+            ? "Page found"
+            : state.activeLinks.length
+              ? cut
+                ? "Lower route"
+                : "Two routes"
+              : "3 packets",
+        ],
+      ],
+    };
+  const slots = cards[2];
+  const browserCard = cards[0];
+  const loaded =
+    browserCard.kind === "browser" && browserCard.status === "loaded";
+  const ordered = state.laptopNote?.tone === "success";
+  return {
+    heading: loaded
+      ? "Page loaded · example.com"
+      : ordered
+        ? "Reading order"
+        : "Arrival order at the laptop",
+    parallel: true,
+    cells:
+      slots.kind === "slots"
+        ? slots.slots.map((slot, i) => [
+            ["First", "Second", "Third"][i],
+            slot ? `Piece ${slot}` : "Waiting",
+          ])
+        : [],
+  };
+}
+
 export default function HowTheInternetWorks() {
   const [visit, setVisit] = useState<Visit>("first");
   const [broken, setBroken] = useState<Broken>("none");
@@ -788,7 +938,7 @@ export default function HowTheInternetWorks() {
   const piece0Ref = useRef<SVGGElement>(null);
   const piece1Ref = useRef<SVGGElement>(null);
   const piece2Ref = useRef<SVGGElement>(null);
-  const { svgRef, look } = useStageCamera(WIDTH, HEIGHT, sim.reduceMotion);
+  const { svgRef, look, inspect } = useStageCamera(WIDTH, HEIGHT, sim.reduceMotion);
   const durationSeconds = typeof move.duration === "number" ? move.duration : 0;
   const stepKey = `${visit}-${broken}-${sim.index}`;
 
@@ -858,11 +1008,18 @@ export default function HowTheInternetWorks() {
     : toneIf(active("top-top") || active("top-server"));
   const low1Tone = toneIf(active("isp-low") || active("low-low"));
   const low2Tone = toneIf(active("low-low") || active("low-server"));
+  const visibility = (visible: boolean) => visible ? "iso-sim-live" : "iso-sim-dim";
   const resolverTone: Tone = state.asking ? "active" : state.dnsTone;
 
   return (
     <SimulationFrame
       sim={sim}
+      inspect={inspect}
+      chapter={CHAPTERS[state.story.chapter]}
+      focus={visitFocus(state, visit === "again", cut, dnsDown)}
+      summary={sim.atEnd && dnsDown && visit === "first" && (
+        <button type="button" onClick={() => setBroken("none")}>Restore DNS and return to Ready</button>
+      )}
       title="Follow one visit to example.com"
       options={
         <OptionGroup
@@ -934,7 +1091,7 @@ export default function HowTheInternetWorks() {
                 ? "blue"
                 : "faint";
           return (
-            <g key={id}>
+            <g key={id} className={visibility(status !== "idle")}>
               <Line d={track.ties} tone={tieTone} />
               <Line
                 d={track.railA}
@@ -960,7 +1117,7 @@ export default function HowTheInternetWorks() {
         {NS_IDS.map((id) => {
           const art = NS_ARTS[id];
           return (
-            <g key={id}>
+            <g key={id} className={visibility(state.asking === id)}>
               <ChassisUnit
                 art={art.chassis}
                 lampTone={state.asking === id ? "active" : "neutral"}
@@ -989,7 +1146,7 @@ export default function HowTheInternetWorks() {
         </g>
 
         {/* 5. Back-center: your provider's DNS resolver */}
-        <g className={dnsDown ? "iso-sim-dim" : "iso-sim-live"}>
+        <g className={visibility(state.story.chapter === 1 && !state.knowsAddress)}>
           <ChassisUnit art={DNS_ART.chassis} lampTone={resolverTone}>
             <Solid paths={DNS_ART.drum} tone="hi" crease="lo" />
             <Line d={DNS_ART.drumKnurl} tone="faint" />
@@ -1006,7 +1163,7 @@ export default function HowTheInternetWorks() {
         </FaceText>
 
         {/* 6. Upper 2-hop router rail + physical bridge gate */}
-        <g>
+        <g className={visibility(cut || top1Tone !== "neutral" || top2Tone !== "neutral")}>
           <ChassisUnit art={RELAY_ARTS.top1.chassis} lampTone={top1Tone} />
           <FaceText transform={RELAY_ARTS.top1.label} size={5.8} tone="mid">
             ROUTER
@@ -1143,7 +1300,7 @@ export default function HowTheInternetWorks() {
         </g>
 
         {/* 8. Far-right: example.com server rack with 3 top receiving slots */}
-        <g>
+        <g className={visibility(state.story.chapter === 2 || state.story.chapter === 3)}>
           <ChassisUnit art={SERVER_ART.chassis} lampTone={state.serverTone}>
             <Line d={SERVER_ART.rackSeams} tone="faint" />
             {SERVER_ART.slots.map((slot, i) => (
@@ -1174,7 +1331,7 @@ export default function HowTheInternetWorks() {
         </g>
 
         {/* 9. Lower 2-hop router rail */}
-        <g>
+        <g className={visibility(low1Tone !== "neutral" || low2Tone !== "neutral")}>
           <ChassisUnit art={RELAY_ARTS.low1.chassis} lampTone={low1Tone} />
           <FaceText transform={RELAY_ARTS.low1.label} size={5.8} tone="mid">
             ROUTER

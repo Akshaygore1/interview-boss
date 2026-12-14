@@ -12,7 +12,7 @@ import {
   useStageCamera,
   useStepAnimation,
 } from "@/components/simulation/IsoSimulationStage";
-import { SimulationFrame } from "@/components/simulation/SimulationFrame";
+import { SimulationFrame, type Focus } from "@/components/simulation/SimulationFrame";
 import {
   StoryPanel,
   type ItemState,
@@ -514,7 +514,7 @@ function tcpPageStory(version: "1.1" | "2"): Step<State>[] {
   add(
     {
       caption:
-        "Now the TLS handshake. The browser says hello, lists the encryption methods it supports, and sends its key share. The hello names the site in plain text.",
+        "The browser starts TLS and shares key information. On this network, the observer can still see the site name.",
       duration: TRIP,
       tone: "active",
     },
@@ -543,7 +543,7 @@ function tcpPageStory(version: "1.1" | "2"): Step<State>[] {
   add(
     {
       caption:
-        "The server picks AES-128-GCM and sends its key share, its certificate and Finished. Both sides now hold the same secret, so the eavesdropper sees only scrambled bytes.",
+        "The server sends its certificate and key share. Both sides can now calculate the keys that protect the request.",
       duration: TRIP,
       tone: "success",
     },
@@ -579,7 +579,7 @@ function tcpPageStory(version: "1.1" | "2"): Step<State>[] {
   add(
     {
       caption:
-        "The browser checks the certificate and sends Finished, then GET /. The server answers 200 OK with the page's HTML. HTTPS hides what you send, not which site you visit.",
+        "The browser checks the certificate and requests the page. The server returns HTML. The observer sees encrypted data.",
       duration: 2 * TRIP,
       tone: "active",
     },
@@ -651,7 +651,7 @@ function tcpPageStory(version: "1.1" | "2"): Step<State>[] {
     add(
       {
         caption:
-          "The page is ready after 6 round trips, about 336 ms from New York to London. HTTP/2 needs 4 and HTTP/3 needs 3. Browsers open up to six connections per site to work around this.",
+          "The browser fetched the three files in sequence. Try HTTP/2 with the same files and connection delay.",
         duration: 400,
         tone: "success",
       },
@@ -675,7 +675,7 @@ function tcpPageStory(version: "1.1" | "2"): Step<State>[] {
   add(
     {
       caption:
-        "The HTML needs three more files. HTTP/2 tags each request with a stream number and sends all three at once. The replies come back as mixed frames on the same connection. This is multiplexing.",
+        "HTTP/2 gives each file a stream number. The server can mix pieces of all three files on one connection.",
       duration: MULTIPLEX_TRIPS * TRIP,
       tone: "active",
     },
@@ -703,7 +703,7 @@ function tcpPageStory(version: "1.1" | "2"): Step<State>[] {
   add(
     {
       caption:
-        "The page is ready after 4 round trips, about 224 ms from New York to London. HTTP/1.1 needs 6 and HTTP/3 needs 3. One connection and one set of handshakes did it all.",
+        "The three files shared one round trip. Try HTTP/3 to see how connection setup changes.",
       duration: 400,
       tone: "success",
     },
@@ -805,7 +805,7 @@ function quicPageStory(): Step<State>[] {
   add(
     {
       caption:
-        "The browser sends Finished, then GET / on stream 0. The server answers 200 OK with the HTML. HTTPS hides what you send, not which site you visit.",
+        "The browser requests the page over QUIC. The server returns HTML. The observer sees encrypted data.",
       duration: 2 * TRIP,
       tone: "active",
     },
@@ -860,7 +860,7 @@ function quicPageStory(): Step<State>[] {
   add(
     {
       caption:
-        "The page is ready after 3 round trips, about 168 ms from New York to London. HTTP/2 needs 4 and HTTP/1.1 needs 6. QUIC saved a round trip by joining the connection and TLS handshakes.",
+        "QUIC combines connection setup and encryption in one round trip. The browser saves a trip before requesting the page.",
       duration: 400,
       tone: "success",
     },
@@ -952,7 +952,7 @@ function dropStory(transport: Transport): Step<State>[] {
     {
       caption: !tcp && !quic
         ? "The server sends packets 1, 2 and 3 straight away. Packet 2 is dropped at the café router."
-        : "The server sends packets 1, 2 and 3. Packet 2 is dropped at the café router, which happens when a network is busy or the signal is weak.",
+        : "The server sends three packets. The café router drops packet 2.",
       duration: sending,
       tone: "failure",
     },
@@ -1012,7 +1012,7 @@ function dropStory(transport: Transport): Step<State>[] {
     add(
       {
         caption:
-          "The browser has 1 and 3, but not 2. UDP tells no one, so 2 never comes back. A video call can live with that. A web page cannot.",
+          "Packets 1 and 3 arrive. Plain UDP does not request the missing packet, so app.js stays missing.",
         duration: 400,
         tone: "failure",
       },
@@ -1044,7 +1044,7 @@ function dropStory(transport: Transport): Step<State>[] {
     add(
       {
         caption:
-          "The browser gives packet 1 to the page but holds 3, because TCP delivers bytes in order. Its acknowledgement, ACK 2, says: next I need packet 2.",
+          "TCP holds the logo until the missing bytes arrive. The browser tells the server which bytes it expects next.",
         duration: TRIP,
         tone: "active",
       },
@@ -1079,7 +1079,7 @@ function dropStory(transport: Transport): Step<State>[] {
     add(
       {
         caption:
-          "QUIC delivers each stream on its own, so logo.png goes to the page at once. The browser's ACK lists what arrived: 1 and 3, not 2.",
+          "The logo has its own stream, so QUIC delivers it immediately. The browser acknowledges packets 1 and 3.",
         duration: TRIP,
         tone: "active",
       },
@@ -1114,7 +1114,7 @@ function dropStory(transport: Transport): Step<State>[] {
   add(
     {
       caption: tcp
-        ? "The server sees ACK 2 and sends packet 2 again. This time it gets through."
+        ? "The server detects the loss and sends packet 2 again."
         : "The server sends the app.js data again, in a new packet 4. QUIC never reuses a packet number.",
       duration: TRIP,
       tone: "active",
@@ -1155,7 +1155,7 @@ function dropStory(transport: Transport): Step<State>[] {
   add(
     {
       caption: tcp
-        ? "Packet 2 is here, so TCP hands 2 and 3 to the page together. logo.png waited for a packet it did not need. That wait is head-of-line blocking, and on HTTP/2 it stalls every stream."
+        ? "TCP now releases both files. The missing bytes delayed the logo, even though its data arrived earlier."
         : "Packet 4 brings app.js, and only app.js waited for it. logo.png never waited. HTTP/3 has no head-of-line blocking between streams.",
       duration: 400,
       tone: "success",
@@ -1551,17 +1551,146 @@ function storyFor(
   return version === "3" ? "http3" : version === "2" ? "http2" : "http1";
 }
 
+function protocolFocus(
+  story: Story,
+  data: StoryData,
+  finished: boolean,
+): Focus {
+  const { chapter, cards } = data;
+  if (story === "no-tls")
+    return {
+      heading:
+        chapter < 0
+          ? "Who can read the login?"
+          : "What the Wi-Fi observer can read",
+      parallel: true,
+      cells: [
+        ["Browser", "POST /login"],
+        ["Without TLS", chapter < 1 ? "Plain text" : "Password readable"],
+        ["With TLS", "Encrypted bytes"],
+      ],
+    };
+  if (story.startsWith("drop-")) {
+    const tcp = story === "drop-tcp";
+    const udp = story === "drop-udp";
+    const recovered = finished && !udp;
+    if (chapter < 0)
+      return {
+        heading: "What if packet 2 goes missing?",
+        parallel: true,
+        cells: PACKET_FILES.map((file, i) => [`Packet ${i + 1}`, file]),
+      };
+    return {
+      heading:
+        finished && udp
+          ? "UDP leaves the file missing"
+          : recovered
+            ? "All files available"
+            : chapter === 2
+              ? "Recover the missing data"
+              : "Packet 2 lost · Can the logo load?",
+      parallel: true,
+      cells: [
+        ["Received", recovered ? (tcp ? "1, 3, 2" : "1, 3, 4") : "1 and 3"],
+        [
+          "app.js",
+          recovered
+            ? "Available"
+            : chapter === 2
+              ? tcp
+                ? "Resend 2"
+                : "New packet 4"
+              : "Missing",
+        ],
+        [
+          "logo.png",
+          chapter === 0
+            ? "Received"
+            : tcp && !recovered
+              ? "Held by TCP"
+              : "Available",
+        ],
+      ],
+    };
+  }
+  const quic = story === "http3";
+  const version = quic ? "3" : story === "http2" ? "2" : "1.1";
+  if (chapter < 0)
+    return {
+      heading: `HTTP/${version} · How does the page load?`,
+      cells: [
+        ["Browser", "example.com"],
+        ["Wi-Fi", "Observer present"],
+        ["Server", "Waiting"],
+      ],
+    };
+  const files = cards[2];
+  if (files.kind === "checklist" && files.items[0].state === "done") {
+    return {
+      heading: finished
+        ? "Page ready"
+        : story === "http1"
+          ? "One file at a time"
+          : "Three streams on one connection",
+      parallel: true,
+      cells: files.items
+        .slice(1)
+        .map(({ label, state }) => [
+          label,
+          state === "done"
+            ? "Received"
+            : state === "active"
+              ? "In transit"
+              : "Waiting",
+        ]),
+    };
+  }
+  if (chapter === (quic ? 1 : 2))
+    return {
+      heading: "The browser and server can read the request",
+      cells: [
+        ["Browser", "GET /"],
+        ["Wi-Fi observer", "Encrypted bytes"],
+        ["Server", "GET /"],
+      ],
+    };
+  const wireCard = cards[0];
+  const message = wireCard.kind === "rows" ? wireCard.rows[0][1] : "";
+  const reply = ["SYN-ACK", "ServerHello", "Handshake"].includes(message);
+  const secure = quic || chapter === 1;
+  return {
+    heading: secure
+      ? quic
+        ? "Connect and agree on keys together"
+        : "Agree on encryption keys"
+      : "Open a TCP connection",
+    cells: [
+      ["From", reply ? "Server" : "Browser"],
+      [
+        "Message",
+        secure
+          ? reply
+            ? "Certificate + key share"
+            : "Hello + key share"
+          : message,
+      ],
+      ["To", reply ? "Browser" : "Server"],
+    ],
+  };
+}
+
 export default function HttpAndProtocols() {
   const [version, setVersion] = useState<Version>("1.1");
   const [broken, setBroken] = useState<Broken>("none");
   const [transport, setTransport] = useState<Transport>("tcp");
 
+  const [previousRun, setPreviousRun] = useState<string>();
   const story = storyFor(broken, transport, version);
   const steps = useMemo(() => buildSteps(story), [story]);
   const stories = useMemo(() => steps.map((s) => s.state.story), [steps]);
   const sim = useSimulation(steps);
   const { state, move } = sim;
-  const { svgRef, look } = useStageCamera(VIEW_W, VIEW_H, sim.reduceMotion);
+  const { svgRef, look, inspect } = useStageCamera(VIEW_W, VIEW_H, sim.reduceMotion);
 
   const puckRefs = useRef<(SVGGElement | null)[]>([]);
   const labelRefs = useRef<(SVGTextElement | null)[]>([]);
@@ -1640,7 +1769,10 @@ export default function HttpAndProtocols() {
 
   // The HTTP version shapes only the normal visit, so choosing one leaves
   // any "Break it" scenario.
+  const total = state.story.meter?.value;
+  const result = `HTTP/${version} · ${total} trips · ${Number(total) * RTT_MS} ms`;
   const chooseVersion = (next: Version) => {
+    if (broken === "none" && sim.atEnd && next !== version) setPreviousRun(result);
     setVersion(next);
     setBroken("none");
   };
@@ -1652,7 +1784,18 @@ export default function HttpAndProtocols() {
   return (
     <SimulationFrame
       sim={sim}
-      title="Open example.com over HTTPS"
+      inspect={inspect}
+      chapter={CHAPTERS[story][state.story.chapter]}
+      meter={total && `${total} round ${total === "1" ? "trip" : "trips"}`}
+      focus={protocolFocus(story, state.story, sim.atEnd)}
+      summary={broken === "none" && (previousRun || sim.atEnd) && (
+        <>
+          <div>One connection · {RTT_MS} ms per round trip in this example</div>
+          {previousRun && <div>Previous run · {previousRun}</div>}
+          {sim.atEnd && <div>{result} ({version === "3" ? 1 : 2} setup + 1 HTML + {version === "1.1" ? 3 : 1} for files)</div>}
+        </>
+      )}
+      title={broken === "no-tls" ? "Log in without encryption" : broken === "drop" ? "Follow a missing packet" : "Open example.com over HTTPS"}
       options={
         <OptionGroup
           label="HTTP version"

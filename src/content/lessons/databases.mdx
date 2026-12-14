@@ -1,1 +1,167 @@
-This Lesson is being written. Check back soon.
+import Simulation from "@/simulations/databases";
+
+## The problem
+
+Your shop takes an order and tells the customer it succeeded. Later, the server restarts. The order must still be there.
+
+Now two customers buy the last item at the same time. The shop must avoid promising that item to both. Staff also need to find each customer's orders without reading every order one by one.
+
+The shop needs a way to save information, find it, and change it safely when many requests arrive together.
+
+## The first idea
+
+You could save orders in a file. Each request reads the file, changes its copy, and writes the result back.
+
+That works for a small experiment. But two requests can read the same old stock count. Each can sell the last item and write zero. The final count hides the extra sale.
+
+A crash during a write can also leave incomplete data. Finding one customer's orders may require reading every entry. You can add locks, recovery rules, and search structures yourself. Each adds work that the shop must get right.
+
+## The idea
+
+A **database** stores organized data and lets programs read and change it. A database system also provides tools for searching, coordinating access, and recovering from failures.
+
+Databases often store their data in files too. The difference is the system that manages those files and the operations on them.
+
+### Tables and relationships
+
+A shop has customers and orders. Each order belongs to a customer, but one customer can have many orders.
+
+A **relational database** organizes data into tables with rows and columns. Each customer has a row in `customers`. Each order has a row in `orders` with the customer's ID.
+
+A **primary key** is a column or set of columns that uniquely identifies each row. A **foreign key** is a column, or group of columns, that refers to a key in another table. The database can use that rule to reject an order for a customer who does not exist.
+
+A **join** combines rows from tables using a condition. Join orders to customers when a report needs both the order total and the customer's name. The stored customer ID connects the rows, so the shop need not copy the name into every order.
+
+**SQL** is a language for asking a relational database to read or change data. A **query** is a request for data. A query can ask for one customer's orders, sort them, or combine them with customer details.
+
+### Other ways to organize data
+
+Some applications read and write whole profiles with different fields. Others ask which people are connected through several friendships. Tables can represent both, but another data model may fit the access pattern better.
+
+**NoSQL** describes a family of databases that use data models outside the traditional relational model. Here are four common families.
+
+- A **document database** stores records as documents, often with nested fields. A product record can contain a list of sizes.
+- A **key-value database** stores a value under a key. An app can fetch a saved session by its session ID.
+- A **wide-column database** groups data into rows with columns that can vary between rows. It can suit large sets of events read by a known key.
+- A **graph database** stores items as nodes and their connections as edges. It can help answer questions about paths through a network of friendships.
+
+The data model alone tells you little about speed or safety. Some document databases can change several records together. Relational databases can also store documents. Choose the product for the queries and guarantees your application needs.
+
+### Find a row faster
+
+Suppose the shop searches users by email. Without a useful search structure, the database may check every row. As the table grows, the search can require more work.
+
+An **index** is a separate search structure that helps the database locate matching rows. An index on email lets the database search the index and find matching users without checking every user row.
+
+An index also has a cost. When an indexed value changes, the database must update the index. Indexes use storage and can slow writes. The database may still choose a table scan when it expects that to cost less, such as for a small table or many matches.
+
+### Keep a transfer together
+
+A transfer moves $30 from Ada to Ben. The database must subtract from Ada and add to Ben. If the server crashes between those changes, the money could leave Ada without reaching Ben.
+
+A **transaction** groups database operations into one all-or-nothing unit. The database saves both changes when the transaction commits. If the transaction fails before commit, the database rolls back its changes.
+
+**ACID** stands for four properties of a reliable transaction.
+
+- **Atomicity** means all changes in a transaction take effect together, or none do.
+- **Consistency** means a transaction moves valid data to another valid state when its rules and constraints are correct.
+- **Isolation** controls how concurrent transactions see one another's work. The exact guarantees depend on the isolation level.
+- **Durability** means a committed change survives a crash under the database's stated storage assumptions.
+
+A transaction does not make every business rule correct. For example, the app must still check that the transfer amount is valid. It must also choose an isolation level and handle conflicts when concurrent requests affect the same data. A transaction covers the database work inside it, not an email or a separate payment service.
+
+### Watch a search and a transfer
+
+Press Play or Step to find Maya among six users. Try **Scan rows**, then select **Use index** and press Play again. Count how many table rows the database reads each time. The Simulation uses a small example, while a real database chooses its own search plan.
+
+Select **Crash during transfer** and press Play. Under **Without transaction**, Ada loses $30 and Ben receives nothing. Select **With transaction** and replay the crash. Both accounts keep their original balances.
+
+<Simulation />
+
+## Think of it like this
+
+Imagine a library with many shelves of books. A visitor asks for a book by title. Without a catalog, a librarian checks titles along each shelf. A large library can take a long time to search.
+
+The library keeps a card catalog in title order. Each card points to a book's place on a shelf. The librarian searches the catalog and walks to the right shelf. The cards are an index, and the books are the stored rows.
+
+When a book arrives or its title changes, a librarian must update the catalog too. More catalogs can help with more kinds of search, but each takes space and work to keep current.
+
+Now imagine the visitor wants every book on one shelf. The librarian can go straight to that shelf. A database can also skip an index when a scan takes less work.
+
+## In code
+
+How can the shop sell its last item only once? Ask PostgreSQL to check the stock and reduce it in one statement.
+
+```sql
+UPDATE products
+SET stock = stock - 1
+WHERE id = 42 AND stock > 0
+RETURNING stock;
+```
+
+Suppose two requests run this statement while one item remains. Under PostgreSQL’s default isolation level, the second request waits if the first still holds the row. After the first commits, the second checks the condition again. Stock is now zero, so the second request gets no row. The shop must decline that sale. Save the order in the same transaction as the stock change.
+
+This PostgreSQL query joins orders to customers and finds orders for one email.
+
+```sql
+SELECT orders.id, orders.total, customers.name
+FROM orders
+JOIN customers ON orders.customer_id = customers.id
+WHERE customers.email = 'sam@example.com';
+```
+
+An index can help find the customer by email. Measure the query before adding it, then check the database's query plan.
+
+```sql
+CREATE INDEX customers_email_idx ON customers (email);
+```
+
+A transaction can keep both balance changes together. This short example assumes both account rows exist and the transfer has already passed its business checks.
+
+```sql
+BEGIN;
+UPDATE accounts SET balance = balance - 30 WHERE id = 1;
+UPDATE accounts SET balance = balance + 30 WHERE id = 2;
+COMMIT;
+```
+
+If an operation fails, the application must handle the error and roll back. In real code, check that each update affected the expected row and protect against concurrent balance changes.
+
+## When to use it, and when not to
+
+For a new app with related data and several kinds of query, PostgreSQL (Postgres) is a good first choice. It supports SQL, transactions, and JSON data. It runs as a database server, so the team must operate it or use a managed service.
+
+MySQL is another SQL server for shared application data. Its InnoDB storage engine supports transactions. Choose it when your team knows it well or your existing tools depend on it. Check the features and operating needs of each product against your workload.
+
+SQLite runs inside the application and stores a database in a file. It suits local data, mobile apps, and small deployments that benefit from easy setup. It permits one writer at a time. A server database is often a better fit when many writers must update shared data at once.
+
+A file can still suit a small configuration or an export. A full database adds software and operational work. For any choice, plan backups and test recovery. A transaction protects a group of changes, but it does not replace a backup.
+
+<InterviewCorner>
+  <Question q="Why use a database instead of a file?">
+    A database helps applications store, find, and change data safely across many requests. A plain file needs extra code for concurrent updates, searches, and recovery. For example, two requests can overwrite each other's stock changes. A small configuration may still fit in a file.
+  </Question>
+  <Question q="How do SQL and NoSQL databases differ?">
+    SQL databases commonly use tables with relationships and SQL queries. NoSQL describes several other models, including documents, key-value pairs, wide columns, and graphs. I choose based on the data and the queries the application needs. I check each product's transaction guarantees instead of assuming all NoSQL systems work alike.
+  </Question>
+  <Question q="What is an index, and what does it cost?">
+    An index helps the database find matching rows without scanning the whole table. An index on email can speed up a search for one user. The database must also keep the index current when indexed data changes. That takes storage and can make writes slower, so I check the query plan and measure the workload.
+  </Question>
+  <Question q="What does ACID mean for a transfer?">
+    Atomicity keeps the debit and credit together, while consistency preserves the rules the application and database enforce. Isolation controls how concurrent transactions interact, and durability protects committed changes after a crash. If the transfer fails before commit, its changes roll back. The isolation level and storage settings determine important details of those guarantees.
+  </Question>
+  <Question q="When would you choose PostgreSQL, MySQL, or SQLite?">
+    PostgreSQL and MySQL are SQL servers suited to shared application data. I would consider the team's experience, required features, and operating tools when choosing between them. SQLite runs inside the application and is useful for local data or a small deployment. Its single writer can limit workloads with many simultaneous writes.
+  </Question>
+
+  <InThirtySeconds>
+    Databases organize data and provide ways to search and update it safely. Indexes speed up useful searches at a storage and write cost, while transactions group changes and provide ACID guarantees. Pick a data model and product for the queries, concurrency, and operating needs of the application.
+  </InThirtySeconds>
+</InterviewCorner>
+
+<GoDeeper>
+  <Resource href="https://www.youtube.com/watch?v=teMXE6hzva0" kind="video" source="Milan Jovanović on YouTube" length="16 min">How SQL Indexes Actually Work (Step-by-Step)</Resource>
+  <Resource href="https://www.postgresql.org/docs/current/tutorial-transactions.html" kind="article" source="PostgreSQL documentation" length="6 min read">Transactions</Resource>
+  <Resource href="https://www.mongodb.com/resources/basics/databases/types" kind="article" source="MongoDB" length="12 min read">What Are the Different Types of Databases?</Resource>
+  <Resource href="https://www.sqlite.org/whentouse.html" kind="article" source="SQLite documentation" length="10 min read">Appropriate Uses For SQLite</Resource>
+</GoDeeper>
